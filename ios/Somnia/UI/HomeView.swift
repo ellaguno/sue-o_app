@@ -22,7 +22,7 @@ struct HomeView: View {
                     }
                 }
                 Section("Recorded nights") {
-                    ForEach(sessions) { night in
+                    ForEach(sessions, id: \.objectID) { night in
                         NavigationLink {
                             NightView(night: night)
                         } label: {

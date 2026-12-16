@@ -67,7 +67,7 @@ struct NightView: View {
             }
 
             Section {
-                ForEach(visibleEvents) { event in
+                ForEach(visibleEvents, id: \.objectID) { event in
                     EventRow(event: event,
                              playing: player.playingId == event.id,
                              canPlay: !monitor.isRunning,
