@@ -1,35 +1,59 @@
-import SwiftData
+import CoreData
 import SwiftUI
+import UIKit
 
 @main
 struct SomniaApp: App {
-    @State private var monitor = MonitorController()
-    let container: ModelContainer
+    @StateObject private var monitor = MonitorController()
+    let container: NSPersistentContainer
 
     init() {
         do {
-            container = DemoMode.isActive
-                ? try DemoMode.container()
-                : try ModelContainer(for: SleepSession.self, NoiseMinute.self, SoundEventRecord.self)
+            container = try SomniaStore.container(inMemory: DemoMode.isActive)
         } catch {
             fatalError("No se pudo abrir la base de datos: \(error)")
         }
+        // iOS 15: las listas no tienen scrollContentBackground; se aclara su
+        // fondo para que se vea el color de la app.
+        UITableView.appearance().backgroundColor = .clear
         if DemoMode.isActive {
-            DemoMode.seed(container.mainContext)
+            DemoMode.seed(container.viewContext)
             return
         }
         // Si iOS terminó la app a media noche, esa noche quedó abierta.
-        MonitorController.closeDanglingSessions(in: container.mainContext)
+        MonitorController.closeDanglingSessions(in: container.viewContext)
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(monitor)
+                .environmentObject(monitor)
+                .environment(\.managedObjectContext, container.viewContext)
                 .preferredColorScheme(.dark)
                 .tint(Theme.moon)
         }
-        .modelContainer(container)
+    }
+}
+
+/// Navegación de una sola columna (NavigationStack es de iOS 16).
+struct Nav<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        NavigationView { content() }
+            .navigationViewStyle(.stack)
+    }
+}
+
+extension View {
+    /// Fondo de una lista con el color de la app (iOS 15 y posteriores).
+    @ViewBuilder
+    func listBackground(_ color: Color) -> some View {
+        if #available(iOS 16.0, *) {
+            scrollContentBackground(.hidden).background(color)
+        } else {
+            background(color)
+        }
     }
 }
 
@@ -41,7 +65,7 @@ struct RootView: View {
         if DemoMode.isActive {
             DemoRootView()
         } else if onboardingDone {
-            NavigationStack { HomeView() }
+            Nav { HomeView() }
         } else {
             WelcomeView { onboardingDone = true }
         }
@@ -76,7 +100,8 @@ enum Theme {
 
 /// Pantalla inicial en modo demostración (capturas del App Store).
 private struct DemoRootView: View {
-    @Query(sort: \SleepSession.start, order: .reverse) private var sessions: [SleepSession]
+    @FetchRequest(sortDescriptors: [NSSortDescriptor(key: "start", ascending: false)])
+    private var sessions: FetchedResults<SleepSession>
 
     var body: some View {
         switch DemoMode.shot {
@@ -84,14 +109,14 @@ private struct DemoRootView: View {
             WelcomeView {}
         case "night":
             if let night = sessions.first {
-                NavigationStack { NightView(night: night) }
+                Nav { NightView(night: night) }
             }
         case "trends":
-            NavigationStack { TrendsView() }
+            Nav { TrendsView() }
         case "settings":
-            NavigationStack { SettingsView() }
+            Nav { SettingsView() }
         default:
-            NavigationStack { HomeView() }
+            Nav { HomeView() }
         }
     }
 }

@@ -1,36 +1,35 @@
 import AVFoundation
+import Combine
+import CoreData
 import Foundation
-import Observation
-import SwiftData
 import UIKit
 
 /// Orquesta una noche de monitoreo: micrófono -> pipeline (en una cola de
-/// audio) -> minutos y eventos guardados en SwiftData (en el hilo principal).
+/// audio) -> minutos y eventos guardados en Core Data (en el hilo principal).
 /// Los eventos se clasifican y codifican en una cola aparte, de uno en uno.
 @MainActor
-@Observable
-final class MonitorController {
+final class MonitorController: ObservableObject {
 
-    private(set) var isRunning = false
-    private(set) var startedAt: Date?
-    private(set) var currentDbfs: Double?
-    private(set) var minutesSaved = 0
-    private(set) var eventsDetected = 0
-    var permissionDenied = false
-    var lastError: String?
+    @Published private(set) var isRunning = false
+    @Published private(set) var startedAt: Date?
+    @Published private(set) var currentDbfs: Double?
+    @Published private(set) var minutesSaved = 0
+    @Published private(set) var eventsDetected = 0
+    @Published var permissionDenied = false
+    @Published var lastError: String?
 
-    @ObservationIgnored private var capture: AudioCapture?
-    @ObservationIgnored private var pipeline: AudioPipeline?
-    @ObservationIgnored private var aggregator = NoiseAggregator()
-    @ObservationIgnored private var session: SleepSession?
-    @ObservationIgnored private var context: ModelContext?
-    @ObservationIgnored private var pipelineStart = Date()
-    @ObservationIgnored private var lastReading = Date()
-    @ObservationIgnored private var lastAudible = Date()
-    @ObservationIgnored private var watchdog: Timer?
-    @ObservationIgnored private let audioQueue = DispatchQueue(label: "somnia.audio", qos: .userInitiated)
-    @ObservationIgnored private let eventQueue = DispatchQueue(label: "somnia.events", qos: .utility)
-    @ObservationIgnored private let classifier = SoundClassifier()
+    private var capture: AudioCapture?
+    private var pipeline: AudioPipeline?
+    private var aggregator = NoiseAggregator()
+    private var session: SleepSession?
+    private var context: NSManagedObjectContext?
+    private var pipelineStart = Date()
+    private var lastReading = Date()
+    private var lastAudible = Date()
+    private var watchdog: Timer?
+    private let audioQueue = DispatchQueue(label: "somnia.audio", qos: .userInitiated)
+    private let eventQueue = DispatchQueue(label: "somnia.events", qos: .utility)
+    private let classifier = SoundClassifier()
 
     static let maxClipsPerNight = 1000
     private static let staleAfter: TimeInterval = 120
@@ -41,9 +40,9 @@ final class MonitorController {
 
     // MARK: - Iniciar / detener
 
-    func start(context: ModelContext) async {
+    func start(context: NSManagedObjectContext) async {
         guard !isRunning else { return }
-        let granted = await AVAudioApplication.requestRecordPermission()
+        let granted = await Self.requestMicrophone()
         guard granted else {
             permissionDenied = true
             return
@@ -51,8 +50,7 @@ final class MonitorController {
 
         UIDevice.current.isBatteryMonitoringEnabled = true
         let now = Date()
-        let night = SleepSession(start: now, batteryStart: batteryPercent())
-        context.insert(night)
+        let night = SleepSession(context: context, start: now, batteryStart: batteryPercent())
         try? context.save()
         self.context = context
         self.session = night
@@ -109,8 +107,8 @@ final class MonitorController {
 
     /// Cierra noches que quedaron abiertas porque iOS terminó la app a media
     /// grabación: el fin es el último minuto realmente grabado.
-    static func closeDanglingSessions(in context: ModelContext) {
-        let open = (try? context.fetch(FetchDescriptor<SleepSession>(predicate: #Predicate { $0.end == nil }))) ?? []
+    static func closeDanglingSessions(in context: NSManagedObjectContext) {
+        let open = SomniaStore.fetchSessions(context, predicate: NSPredicate(format: "end == nil"))
         for night in open {
             let last = night.minutes.map(\.minuteIndex).max()
             night.end = night.start.addingTimeInterval(TimeInterval(((last ?? -1) + 1) * 60))
@@ -148,8 +146,7 @@ final class MonitorController {
 
     private func saveMinute(_ stats: MinuteStats) {
         guard let session, let context else { return }
-        let m = NoiseMinute(stats: stats)
-        context.insert(m)
+        let m = NoiseMinute(context: context, stats: stats)
         m.session = session
         minutesSaved = stats.minuteIndex + 1
         try? context.save()
@@ -157,7 +154,7 @@ final class MonitorController {
 
     /// En la cola de eventos: clasificar y guardar el clip; luego registrar en la BD.
     nonisolated private func processEvent(_ capture: EventCapture, base: Date,
-                                          night session: SleepSession, context: ModelContext) {
+                                          night session: SleepSession, context: NSManagedObjectContext) {
         let start = base.addingTimeInterval(TimeInterval(capture.startOffsetMs) / 1000)
         let end = base.addingTimeInterval(TimeInterval(capture.endOffsetMs) / 1000)
         let result = classifier.classify(capture.pcm)
@@ -169,12 +166,11 @@ final class MonitorController {
                 clip = await Task.detached { ClipStore.write(capture.pcm, session: id, name: name) }.value
             }
             let event = SoundEventRecord(
-                start: start, end: end,
+                context: context, start: start, end: end,
                 dbPeak: capture.peakDbfs, dbAvg: capture.avgDbfs,
                 category: result?.category.rawValue ?? SomniaCategory.other.rawValue,
                 confidence: result?.score, rawLabel: result?.label, clipFile: clip
             )
-            context.insert(event)
             event.session = session
             if self.session === session { self.eventsDetected += 1 }
             try? context.save()
@@ -204,6 +200,15 @@ final class MonitorController {
         lastReading = now
         lastAudible = now
         capture?.restart()
+    }
+
+    /// Permiso del micrófono (AVAudioSession, disponible en iOS 15).
+    private static func requestMicrophone() async -> Bool {
+        await withCheckedContinuation { continuation in
+            AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                continuation.resume(returning: granted)
+            }
+        }
     }
 
     private func batteryPercent() -> Int? {

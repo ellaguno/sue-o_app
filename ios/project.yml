@@ -4,7 +4,7 @@ name: Somnia
 options:
   bundleIdPrefix: com.sesolibre
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "15.0"
   developmentLanguage: en
   createIntermediateGroups: true
 

@@ -1,10 +1,10 @@
-import SwiftData
+import CoreData
 import SwiftUI
 
 struct HomeView: View {
-    @Environment(MonitorController.self) private var monitor
-    @Environment(\.modelContext) private var context
-    @Query(sort: \SleepSession.start, order: .reverse) private var sessions: [SleepSession]
+    @EnvironmentObject private var monitor: MonitorController
+    @FetchRequest(sortDescriptors: [NSSortDescriptor(key: "start", ascending: false)])
+    private var sessions: FetchedResults<SleepSession>
 
     var body: some View {
         List {
@@ -32,11 +32,10 @@ struct HomeView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.night)
+        .listBackground(Theme.night)
         .navigationTitle("Somnia")
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 NavigationLink {
                     SettingsView()
                 } label: {
@@ -62,8 +61,8 @@ struct HomeView: View {
 }
 
 private struct MonitorCard: View {
-    @Environment(MonitorController.self) private var monitor
-    @Environment(\.modelContext) private var context
+    @EnvironmentObject private var monitor: MonitorController
+    @Environment(\.managedObjectContext) private var context
 
     var body: some View {
         VStack(spacing: 10) {
@@ -113,7 +112,7 @@ private struct MonitorCard: View {
 }
 
 private struct SessionRow: View {
-    let night: SleepSession
+    @ObservedObject var night: SleepSession
     let live: Bool
 
     var body: some View {

@@ -1,30 +1,25 @@
-import Charts
-import SwiftData
+import CoreData
 import SwiftUI
 
 /// Tendencias: promedios y minutos roncando por noche.
 struct TrendsView: View {
-    @Query(sort: \SleepSession.start) private var sessions: [SleepSession]
+    @FetchRequest(sortDescriptors: [NSSortDescriptor(key: "start", ascending: true)])
+    private var sessions: FetchedResults<SleepSession>
 
     /// Noches cerradas de al menos 5 minutos (las más cortas son pruebas).
     private var nights: [SleepSession] {
         sessions.filter { ($0.durationMinutes ?? 0) >= 5 }
     }
 
-    private struct NightPoint: Identifiable {
-        let id: UUID
-        let date: Date
-        let snoringMinutes: Double
-        let bodyCount: Int
-    }
-
     var body: some View {
         let summaries = nights.map { ($0, $0.summary) }
-        let points = summaries.map {
-            NightPoint(id: $0.0.id, date: $0.0.start,
-                       snoringMinutes: $0.1.snoringMinutes, bodyCount: $0.1.bodyCount)
+        let snoreBars = summaries.map {
+            BarChartView.Bar(id: $0.0.id, date: $0.0.start, value: $0.1.snoringMinutes)
         }
-        List {
+        let bodyBars = summaries.map {
+            BarChartView.Bar(id: $0.0.id, date: $0.0.start, value: Double($0.1.bodyCount))
+        }
+        return List {
             if nights.isEmpty {
                 Text("Not enough nights yet. Record a few nights to see your trends.")
                     .foregroundStyle(.secondary)
@@ -45,25 +40,17 @@ struct TrendsView: View {
                     }
                 }
                 Section("Minutes snoring per night") {
-                    Chart(points) { p in
-                        BarMark(x: .value("Night", p.date, unit: .day),
-                                y: .value("Minutes", p.snoringMinutes))
-                            .foregroundStyle(Theme.color(.snoring))
-                    }
-                    .frame(height: 180)
+                    BarChartView(bars: snoreBars, color: Theme.color(.snoring),
+                                 format: { String(format: "%.0f", $0) })
+                        .frame(height: 180)
                 }
                 Section("Body sounds per night") {
-                    Chart(points) { p in
-                        BarMark(x: .value("Night", p.date, unit: .day),
-                                y: .value("Events", p.bodyCount))
-                            .foregroundStyle(Theme.color(.breathing))
-                    }
-                    .frame(height: 180)
+                    BarChartView(bars: bodyBars, color: Theme.color(.breathing))
+                        .frame(height: 180)
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.night)
+        .listBackground(Theme.night)
         .navigationTitle("Trends")
     }
 }
@@ -98,8 +85,7 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.night)
+        .listBackground(Theme.night)
         .navigationTitle("Settings")
     }
 }

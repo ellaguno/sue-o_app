@@ -1,10 +1,10 @@
+import CoreData
 import Foundation
-import SwiftData
 
 /// Modo demostración para las capturas del App Store (workflow
 /// ios-screenshots.yml). Solo se activa con el argumento de arranque
 /// `-SomniaDemo`, que únicamente puede pasar `xcrun simctl launch`: la app
-/// usa entonces una base de datos EN MEMORIA con noches de ejemplo (nunca toca
+/// usa entonces una base de datos EN MEMORIA (SomniaStore.container(inMemory:)) con noches de ejemplo (nunca toca
 /// los datos reales) y abre la pantalla indicada con `-SomniaShot <pantalla>`.
 enum DemoMode {
     static let isActive = ProcessInfo.processInfo.arguments.contains("-SomniaDemo")
@@ -16,16 +16,9 @@ enum DemoMode {
         return args[i + 1]
     }
 
-    static func container() throws -> ModelContainer {
-        try ModelContainer(
-            for: SleepSession.self, NoiseMinute.self, SoundEventRecord.self,
-            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
-        )
-    }
-
     /// Cinco noches verosímiles: la más reciente con ronquidos, tos, habla y
     /// movimiento; las demás, más tranquilas, para que las tendencias se vean.
-    static func seed(_ context: ModelContext) {
+    static func seed(_ context: NSManagedObjectContext) {
         var rng = SeededGenerator(seed: 7)
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
@@ -37,33 +30,30 @@ enum DemoMode {
             let (hours, snores, coughs, speech, moves) = night
             let bedtime = cal.date(byAdding: .minute, value: -(n * 24 * 60) - 120 - Int.random(in: 0...40, using: &rng),
                                    to: today)!
-            let session = SleepSession(start: bedtime, batteryStart: 96)
+            let session = SleepSession(context: context, start: bedtime, batteryStart: 96)
             session.end = bedtime.addingTimeInterval(hours * 3600)
             session.batteryEnd = 96 - Int(hours * 1.6)
-            context.insert(session)
 
             let totalMinutes = Int(hours * 60)
             for m in 0..<totalMinutes {
                 // Fondo de ~-62 dBFS con oleadas (ronquidos) a mitad de la noche.
                 let wave = sin(Double(m) / 35) * 3 + (m > totalMinutes / 3 && m < totalMinutes * 2 / 3 ? 4 : 0)
                 let avg = -62 + wave + Double.random(in: -1.5...1.5, using: &rng)
-                let minute = NoiseMinute(stats: MinuteStats(
+                let minute = NoiseMinute(context: context, stats: MinuteStats(
                     minuteIndex: m, dbMin: avg - Double.random(in: 3...6, using: &rng),
                     dbAvg: avg, dbMax: avg + Double.random(in: 6...14, using: &rng)))
                 minute.session = session
-                context.insert(minute)
             }
 
             func add(_ category: SomniaCategory, _ count: Int, length: ClosedRange<Double>, peak: ClosedRange<Double>) {
                 for _ in 0..<count {
                     let at = session.start.addingTimeInterval(Double.random(in: 900...(hours * 3600 - 900), using: &rng))
                     let event = SoundEventRecord(
-                        start: at, end: at.addingTimeInterval(Double.random(in: length, using: &rng)),
+                        context: context, start: at, end: at.addingTimeInterval(Double.random(in: length, using: &rng)),
                         dbPeak: Double.random(in: peak, using: &rng), dbAvg: Double.random(in: peak, using: &rng) - 6,
                         category: category.rawValue, confidence: Double.random(in: 0.62...0.94, using: &rng),
                         rawLabel: category.rawValue, clipFile: nil)
                     event.session = session
-                    context.insert(event)
                 }
             }
             add(.snoring, snores, length: 20...70, peak: -42 ... -30)

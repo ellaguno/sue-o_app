@@ -1,15 +1,15 @@
 import AVFoundation
-import Charts
-import SwiftData
+import Combine
+import CoreData
 import SwiftUI
 
 struct NightView: View {
-    let night: SleepSession
+    @ObservedObject var night: SleepSession
 
-    @Environment(\.modelContext) private var context
+    @Environment(\.managedObjectContext) private var context
     @Environment(\.dismiss) private var dismiss
-    @Environment(MonitorController.self) private var monitor
-    @State private var player = ClipPlayer()
+    @EnvironmentObject private var monitor: MonitorController
+    @StateObject private var player = ClipPlayer()
     @State private var filter: SomniaCategory?
     @State private var showOther = false
     @State private var confirmDelete = false
@@ -22,8 +22,17 @@ struct NightView: View {
     }
 
     var body: some View {
+        // Tras borrarla, Core Data deja el objeto sin contexto: no leerlo.
+        if night.managedObjectContext == nil || night.isDeleted {
+            Theme.night
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         let summary = night.summary
-        List {
+        return List {
             Section {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Duration: \(Theme.duration(minutes: night.durationMinutes)) · \(summary.total) sound events")
@@ -85,12 +94,11 @@ struct NightView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.night)
+        .listBackground(Theme.night)
         .navigationTitle(Text(night.start, format: .dateTime.weekday(.wide).day().month(.wide)))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
                     Button("Delete session", role: .destructive) { confirmDelete = true }
                 } label: {
@@ -102,10 +110,14 @@ struct NightView: View {
         .confirmationDialog("Delete this night?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete session", role: .destructive) {
                 player.stop()
-                ClipStore.deleteSession(night.id)
-                context.delete(night)
-                try? context.save()
+                let id = night.id
                 dismiss()
+                // Borrar después de salir de la pantalla, para no dibujar un objeto borrado.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    ClipStore.deleteSession(id)
+                    context.delete(night)
+                    try? context.save()
+                }
             }
         } message: {
             Text("The session and its audio clips will be deleted. This can’t be undone.")
@@ -119,35 +131,13 @@ struct NightView: View {
 
 /// Curva de dB por minuto (con banda mín–máx) y cada evento como un punto de color.
 private struct NoiseChart: View {
-    let night: SleepSession
+    @ObservedObject var night: SleepSession
 
     var body: some View {
-        let minutes = night.sortedMinutes
-        let events = night.sortedEvents
-        Chart {
-            ForEach(minutes, id: \.minuteIndex) { m in
-                let t = night.start.addingTimeInterval(TimeInterval(m.minuteIndex * 60))
-                AreaMark(x: .value("Time", t),
-                         yStart: .value("Min", Theme.db(m.dbMin)),
-                         yEnd: .value("Max", Theme.db(m.dbMax)))
-                    .foregroundStyle(Theme.moon.opacity(0.2))
-                LineMark(x: .value("Time", t), y: .value("dB", Theme.db(m.dbAvg)))
-                    .foregroundStyle(Theme.moon)
-                    .lineStyle(StrokeStyle(lineWidth: 1.2))
-            }
-            ForEach(events) { e in
-                PointMark(x: .value("Time", e.start), y: .value("dB", Theme.db(e.dbPeak)))
-                    .foregroundStyle(Theme.color(e.effectiveCategory))
-                    .symbolSize(e.effectiveCategory.isBody ? 30 : 10)
-            }
-        }
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .hour)) { _ in
-                AxisGridLine()
-                AxisValueLabel(format: .dateTime.hour())
-            }
-        }
-        .chartYAxisLabel("dB")
+        NoiseChartView(start: night.start,
+                       end: night.end ?? Date(),
+                       minutes: night.sortedMinutes,
+                       events: night.sortedEvents)
     }
 }
 
@@ -187,7 +177,7 @@ private struct CategoryChips: View {
 }
 
 private struct EventRow: View {
-    let event: SoundEventRecord
+    @ObservedObject var event: SoundEventRecord
     let playing: Bool
     let canPlay: Bool
     let onPlay: () -> Void
@@ -235,11 +225,10 @@ private struct EventRow: View {
 }
 
 /// Reproduce los clips (ya normalizados al guardarlos).
-@Observable
-final class ClipPlayer: NSObject, AVAudioPlayerDelegate {
-    var playingId: UUID?
-    var failed = false
-    @ObservationIgnored private var player: AVAudioPlayer?
+final class ClipPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
+    @Published var playingId: UUID?
+    @Published var failed = false
+    private var player: AVAudioPlayer?
 
     func toggle(_ event: SoundEventRecord) {
         if playingId == event.id {
