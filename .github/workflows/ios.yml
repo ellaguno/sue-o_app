@@ -14,6 +14,10 @@ on:
         description: "Subir a TestFlight"
         type: boolean
         default: true
+      adhoc:
+        description: "Ad Hoc: .ipa para instalar por cable en iPhones registrados (no sube a TestFlight)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ios-release
@@ -98,13 +102,21 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q pyjwt cryptography requests
           PROFILE="$RUNNER_TEMP/somnia.mobileprovision"
+          install_profile() {
+            UUID=$(security cms -D -i "$1" | plutil -extract UUID raw -)
+            for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
+                       "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+              mkdir -p "$dir"
+              cp "$1" "$dir/$UUID.mobileprovision"
+            done
+          }
           "$RUNNER_TEMP/venv/bin/python" scripts/asc.py profile com.sesolibre.somnia "Somnia App Store" "$PROFILE"
-          UUID=$(security cms -D -i "$PROFILE" | plutil -extract UUID raw -)
-          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" \
-                     "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-            mkdir -p "$dir"
-            cp "$PROFILE" "$dir/$UUID.mobileprovision"
-          done
+          install_profile "$PROFILE"
+          if [ "${{ inputs.adhoc }}" = "true" ]; then
+            "$RUNNER_TEMP/venv/bin/python" scripts/asc.py profile com.sesolibre.somnia "Somnia Ad Hoc" \
+              "$RUNNER_TEMP/adhoc.mobileprovision" IOS_APP_ADHOC
+            install_profile "$RUNNER_TEMP/adhoc.mobileprovision"
+          fi
 
       - name: Archivar (Release)
         run: |
@@ -128,19 +140,21 @@ jobs:
 
       - name: Exportar el .ipa
         run: |
+          OPTIONS=ExportOptions.plist
+          if [ "${{ inputs.adhoc }}" = "true" ]; then OPTIONS=ExportOptions-AdHoc.plist; fi
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Somnia.xcarchive" \
-            -exportOptionsPlist ExportOptions.plist -exportPath "$RUNNER_TEMP/export"
+            -exportOptionsPlist "$OPTIONS" -exportPath "$RUNNER_TEMP/export"
           ls -la "$RUNNER_TEMP/export"
 
       - name: Guardar el .ipa como artefacto
         uses: actions/upload-artifact@v4
         with:
-          name: somnia-ios-${{ env.MARKETING_VERSION }}-${{ env.BUILD_NUMBER }}
+          name: somnia-ios-${{ env.MARKETING_VERSION }}-${{ env.BUILD_NUMBER }}${{ inputs.adhoc && '-adhoc' || '' }}
           path: ${{ runner.temp }}/export/*.ipa
           if-no-files-found: error
 
       - name: Subir a TestFlight
-        if: github.event_name == 'push' || inputs.upload
+        if: github.event_name == 'push' || (inputs.upload && !inputs.adhoc)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -155,4 +169,4 @@ jobs:
         if: always()
         run: |
           security delete-keychain "$KEYCHAIN" 2>/dev/null || true
-          rm -rf "$HOME/private_keys" "$RUNNER_TEMP/somnia.mobileprovision"
+          rm -rf "$HOME/private_keys" "$RUNNER_TEMP/somnia.mobileprovision" "$RUNNER_TEMP/adhoc.mobileprovision"

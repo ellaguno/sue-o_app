@@ -86,14 +86,28 @@ def register(identifier: str, name: str):
     print(f"registrado: {identifier} id={b['id']}")
 
 
-def profile(identifier: str, name: str, out: str):
+def device(udid: str, name: str):
+    """Registra un iPhone (UDID) para instalaciones Ad Hoc."""
+    found = call("GET", "/devices", params={"filter[udid]": udid})["data"]
+    if found:
+        print(f"ya registrado: {found[0]['attributes']['name']} ({found[0]['attributes']['status']})")
+        return
+    body = {"data": {"type": "devices", "attributes": {"udid": udid, "name": name, "platform": "IOS"}}}
+    d = call("POST", "/devices", json=body)["data"]
+    print(f"registrado: {d['attributes']['name']}")
+
+
+def profile(identifier: str, name: str, out: str, kind: str = "IOS_APP_STORE"):
+    """kind = IOS_APP_STORE (TestFlight/App Store) o IOS_APP_ADHOC (iPhones registrados).
+    Un perfil Ad Hoc incluye los dispositivos que existían al crearlo: si se
+    registra uno nuevo, se borra el perfil y se crea otra vez."""
     b = bundle(identifier)
     if not b:
         sys.exit(f"{identifier} no está registrado")
     existing = [
         p for p in call("GET", f"/bundleIds/{b['id']}/profiles")["data"]
         if p["attributes"]["name"] == name and p["attributes"]["profileState"] == "ACTIVE"
-        and p["attributes"]["profileType"] == "IOS_APP_STORE"
+        and p["attributes"]["profileType"] == kind
     ]
     if existing:
         p = existing[0]
@@ -102,13 +116,21 @@ def profile(identifier: str, name: str, out: str):
         certs = distribution_certs()
         if not certs:
             sys.exit("no hay certificado Apple Distribution")
+        relationships = {
+            "bundleId": {"data": {"type": "bundleIds", "id": b["id"]}},
+            "certificates": {"data": [{"type": "certificates", "id": certs[0]["id"]}]},
+        }
+        if kind == "IOS_APP_ADHOC":
+            devices = call("GET", "/devices", params={"filter[platform]": "IOS", "filter[status]": "ENABLED",
+                                                      "limit": 200})["data"]
+            if not devices:
+                sys.exit("no hay iPhones registrados (usa: asc.py device <UDID> <nombre>)")
+            relationships["devices"] = {"data": [{"type": "devices", "id": d["id"]} for d in devices]}
+            print(f"dispositivos en el perfil: {len(devices)}")
         body = {"data": {
             "type": "profiles",
-            "attributes": {"name": name, "profileType": "IOS_APP_STORE"},
-            "relationships": {
-                "bundleId": {"data": {"type": "bundleIds", "id": b["id"]}},
-                "certificates": {"data": [{"type": "certificates", "id": certs[0]["id"]}]},
-            },
+            "attributes": {"name": name, "profileType": kind},
+            "relationships": relationships,
         }}
         p = call("POST", "/profiles", json=body)["data"]
         print(f"perfil creado: '{name}'")
@@ -119,4 +141,4 @@ def profile(identifier: str, name: str, out: str):
 
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:]
-    {"status": status, "register": register, "profile": profile}[cmd](*args)
+    {"status": status, "register": register, "device": device, "profile": profile}[cmd](*args)
