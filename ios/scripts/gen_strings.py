@@ -15,6 +15,7 @@ ES = {
     "Settings": "Ajustes",
     "Microphone blocked": "Micrófono bloqueado",
     "The microphone isn’t available. Try again in a moment.": "El micrófono no está disponible. Inténtalo de nuevo en un momento.",
+    "The microphone could not be started.": "No se pudo encender el micrófono.",
     "Open settings": "Abrir ajustes",
     "Cancel": "Cancelar",
     "OK": "OK",

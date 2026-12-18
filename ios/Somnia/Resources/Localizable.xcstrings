@@ -661,6 +661,16 @@
         }
       }
     },
+    "The microphone could not be started.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se pudo encender el micrófono."
+          }
+        }
+      }
+    },
     "The microphone isn’t available. Try again in a moment.": {
       "localizations": {
         "es": {

@@ -11,7 +11,7 @@ final class AudioCapture {
     var onSamples: (([Float]) -> Void)?
     var onFailure: ((Error) -> Void)?
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var converter: AVAudioConverter?
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                        sampleRate: Double(AudioPipeline.sampleRate),
@@ -20,12 +20,62 @@ final class AudioCapture {
     private(set) var isRunning = false
 
     func start() throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: [])
-        try session.setActive(true)
-        try startEngine()
+        // Primero la configuración ideal (.record + .measurement). Si el iPhone la
+        // rechaza (pasa en algunos modelos con iOS 15), se reintenta con la
+        // configuración más compatible antes de rendirse.
+        do {
+            try configure(category: .record, mode: .measurement)
+            try startEngine()
+        } catch let first {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            engine = AVAudioEngine()
+            do {
+                try configure(category: .playAndRecord, mode: .default)
+                try startEngine()
+            } catch {
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+                try? AVAudioSession.sharedInstance().setActive(false)
+                throw Self.describe(first, then: error)
+            }
+        }
         isRunning = true
         observeInterruptions()
+    }
+
+    private func configure(category: AVAudioSession.Category, mode: AVAudioSession.Mode) throws {
+        let session = AVAudioSession.sharedInstance()
+        do { try session.setCategory(category, mode: mode, options: []) }
+        catch { throw Step("category", error) }
+        do { try session.setActive(true) }
+        catch { throw Step("activate", error) }
+    }
+
+    /// Paso donde falló el audio, para que el mensaje diga algo útil.
+    private struct Step: Error {
+        let name: String
+        let error: Error
+        init(_ name: String, _ error: Error) { self.name = name; self.error = error }
+        var code: String {
+            let ns = error as NSError
+            let c = UInt32(bitPattern: Int32(truncatingIfNeeded: ns.code))
+            let bytes = [24, 16, 8, 0].map { UInt8((c >> UInt32($0)) & 0xFF) }
+            if bytes.allSatisfy({ $0 >= 32 && $0 < 127 }) {
+                return "\(ns.code) '\(String(decoding: bytes, as: UTF8.self))'"
+            }
+            return "\(ns.code)"
+        }
+    }
+
+    private static func describe(_ first: Error, then second: Error) -> NSError {
+        func tag(_ e: Error) -> String {
+            if let s = e as? Step { return "\(s.name) \(s.code)" }
+            return "\((e as NSError).code)"
+        }
+        let msg = String(localized: "The microphone could not be started.")
+        return NSError(domain: "Somnia", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "\(msg) [\(tag(first)) / \(tag(second))]"])
     }
 
     func stop() {
@@ -52,7 +102,9 @@ final class AudioCapture {
 
     private func startEngine() throws {
         let input = engine.inputNode
-        let inFormat = input.outputFormat(forBus: 0)
+        // El formato real del hardware (inputFormat) es el único que el tap acepta
+        // sin error; outputFormat puede quedar desfasado tras cambiar la sesión.
+        let inFormat = input.inputFormat(forBus: 0)
         // Recién concedido el permiso, algunos iPhone reportan el micrófono sin
         // canales por un instante: instalar el tap así hace que AVAudioEngine truene.
         guard inFormat.channelCount > 0, inFormat.sampleRate > 0 else {
@@ -64,7 +116,8 @@ final class AudioCapture {
             self?.convert(buffer)
         }
         engine.prepare()
-        try engine.start()
+        do { try engine.start() }
+        catch { throw Step("engine", error) }
     }
 
     private func convert(_ buffer: AVAudioPCMBuffer) {
