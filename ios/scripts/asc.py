@@ -118,7 +118,9 @@ def profile(identifier: str, name: str, out: str, kind: str = "IOS_APP_STORE"):
             sys.exit("no hay certificado Apple Distribution")
         relationships = {
             "bundleId": {"data": {"type": "bundleIds", "id": b["id"]}},
-            "certificates": {"data": [{"type": "certificates", "id": certs[0]["id"]}]},
+            # Todos los certificados vigentes: la cuenta tiene varios (cada proyecto
+            # crea el suyo) y el perfil debe aceptar el que esté en el keychain de CI.
+            "certificates": {"data": [{"type": "certificates", "id": c["id"]} for c in certs]},
         }
         if kind == "IOS_APP_ADHOC":
             devices = call("GET", "/devices", params={"filter[platform]": "IOS", "filter[status]": "ENABLED",
