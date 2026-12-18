@@ -48,6 +48,24 @@ final class MonitorController: ObservableObject {
             return
         }
 
+        // Primero el micrófono: la noche solo se crea si la captura arrancó
+        // (crearla y borrarla al fallar dejaba a la pantalla con un objeto borrado).
+        let capture = AudioCapture()
+        capture.onSamples = { [weak self] samples in
+            self?.audioQueue.async { self?.pipeline?.feed(samples) }
+        }
+        capture.onFailure = { [weak self] error in
+            Task { @MainActor in self?.lastError = error.localizedDescription }
+        }
+        do {
+            try capture.start()
+        } catch {
+            capture.stop()
+            lastError = error.localizedDescription
+            return
+        }
+        lastError = nil
+
         UIDevice.current.isBatteryMonitoringEnabled = true
         let now = Date()
         let night = SleepSession(context: context, start: now, batteryStart: batteryPercent())
@@ -61,22 +79,6 @@ final class MonitorController: ObservableObject {
         startedAt = now
         newPipeline()
 
-        let capture = AudioCapture()
-        capture.onSamples = { [weak self] samples in
-            self?.audioQueue.async { self?.pipeline?.feed(samples) }
-        }
-        capture.onFailure = { [weak self] error in
-            Task { @MainActor in self?.lastError = error.localizedDescription }
-        }
-        do {
-            try capture.start()
-        } catch {
-            lastError = error.localizedDescription
-            context.delete(night)
-            try? context.save()
-            self.session = nil
-            return
-        }
         self.capture = capture
         lastReading = Date()
         lastAudible = Date()

@@ -53,6 +53,12 @@ final class AudioCapture {
     private func startEngine() throws {
         let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
+        // Recién concedido el permiso, algunos iPhone reportan el micrófono sin
+        // canales por un instante: instalar el tap así hace que AVAudioEngine truene.
+        guard inFormat.channelCount > 0, inFormat.sampleRate > 0 else {
+            throw NSError(domain: "Somnia", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: String(localized: "The microphone isn’t available. Try again in a moment.")])
+        }
         converter = AVAudioConverter(from: inFormat, to: target)
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { [weak self] buffer, _ in
             self?.convert(buffer)

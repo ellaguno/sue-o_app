@@ -22,7 +22,7 @@ struct HomeView: View {
                     }
                 }
                 Section("Recorded nights") {
-                    ForEach(sessions, id: \.objectID) { night in
+                    ForEach(sessions.filter { !$0.isDeleted && $0.managedObjectContext != nil }, id: \.objectID) { night in
                         NavigationLink {
                             NightView(night: night)
                         } label: {
@@ -116,8 +116,17 @@ private struct SessionRow: View {
     let live: Bool
 
     var body: some View {
+        // Una noche recién borrada ya no tiene datos: no dibujarla.
+        if night.isDeleted || night.managedObjectContext == nil {
+            EmptyView()
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         let summary = night.summary
-        VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(night.start, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
                     .font(.subheadline.weight(.semibold))

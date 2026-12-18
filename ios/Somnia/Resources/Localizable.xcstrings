@@ -661,6 +661,16 @@
         }
       }
     },
+    "The microphone isn’t available. Try again in a moment.": {
+      "localizations": {
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El micrófono no está disponible. Inténtalo de nuevo en un momento."
+          }
+        }
+      }
+    },
     "The session and its audio clips will be deleted. This can’t be undone.": {
       "localizations": {
         "es": {

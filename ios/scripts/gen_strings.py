@@ -14,6 +14,7 @@ ES = {
     "Recorded nights": "Noches registradas",
     "Settings": "Ajustes",
     "Microphone blocked": "Micrófono bloqueado",
+    "The microphone isn’t available. Try again in a moment.": "El micrófono no está disponible. Inténtalo de nuevo en un momento.",
     "Open settings": "Abrir ajustes",
     "Cancel": "Cancelar",
     "OK": "OK",
